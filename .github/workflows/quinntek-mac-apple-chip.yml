@@ -1,0 +1,16 @@
+name: QuinnTek Mac Apple chip build
+
+# QuinnTek: builds only the Apple-chip (M-series) Mac app and adds it to the "nightly" release.
+on:
+  workflow_dispatch:
+
+jobs:
+  mac-apple-chip:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "nightly"
+      mac-arm-only: true
