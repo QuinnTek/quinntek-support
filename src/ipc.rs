@@ -9,6 +9,9 @@ pub(crate) mod unix_credentials;
 #[cfg(windows)]
 #[path = "ipc/windows.rs"]
 mod ipc_windows;
+#[cfg(windows)]
+#[path = "ipc/portable.rs"]
+pub(crate) mod portable;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[path = "ipc/fs.rs"]
 mod ipc_fs;
@@ -240,6 +243,9 @@ pub enum FS {
         include_hidden: bool,
         conn_id: i32,
         overwrite_detection: bool,
+        /// Older local servers do not return FileBlockConsumed.
+        #[serde(default)]
+        pipelined: bool,
     },
     CancelRead {
         id: i32,
@@ -469,6 +475,8 @@ pub enum Data {
         compressed: bool,
         conn_id: i32,
     },
+    /// The local connection has sent or discarded one CM block.
+    FileBlockConsumed,
     /// File read completed successfully
     FileReadDone {
         id: i32,
@@ -680,6 +688,10 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
                                         if matches!(&data, Data::SyncConfig(_)) {
+                                            #[cfg(target_os = "macos")]
+                                            if !ipc_auth::is_active_sync_peer(&stream) {
+                                                break;
+                                            }
                                             if let Err(err) = unix_credentials::verify_sync_client(&stream).await {
                                                 ipc_auth::log_rejected_sync_client(err);
                                                 break;
@@ -1468,6 +1480,7 @@ where
 #[cfg(target_os = "windows")]
 pub(crate) async fn portable_service_ipc_handshake_as_server<T, F>(
     stream: &mut ConnectionTmpl<T>,
+    pending_launch: bool,
     mut validate_token: F,
 ) -> ResultType<()>
 where
@@ -1476,10 +1489,13 @@ where
     // fixed-length comparison; this handshake is part of the privilege boundary.
     F: FnMut(&str) -> bool,
 {
-    let authorized = match stream
-        .next_timeout(PORTABLE_SERVICE_IPC_HANDSHAKE_TIMEOUT_MS)
-        .await?
-    {
+    // A launching helper opens its shared memory after verifying this pipe.
+    let token_timeout_ms = if pending_launch {
+        crate::portable_service::PORTABLE_SERVICE_STARTUP_TIMEOUT.as_millis() as u64
+    } else {
+        PORTABLE_SERVICE_IPC_HANDSHAKE_TIMEOUT_MS
+    };
+    let authorized = match stream.next_timeout(token_timeout_ms).await? {
         Some(Data::DataPortableService(DataPortableService::AuthToken(token))) => {
             validate_token(&token)
         }
@@ -1566,6 +1582,12 @@ fn running_server_uids_for_current_exe() -> ResultType<Vec<u32>> {
         server_uids.push(uid);
     }
     Ok(server_uids)
+}
+
+/// Whether this non-root process's user has the console, so root's service syncs config with it.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_current_user_active() -> bool {
+    active_uid() == Some(unsafe { hbb_common::libc::geteuid() })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
