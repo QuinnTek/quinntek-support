@@ -1,8 +1,17 @@
 name: QuinnTek Mac Apple chip build
+run-name: QuinnTek Mac Apple chip build (${{ inputs.mac-image }})
 
 # QuinnTek: builds only the Apple-chip (M-series) Mac app and adds it to the "nightly" release.
 on:
   workflow_dispatch:
+    inputs:
+      mac-image:
+        description: "Which Apple-chip Mac to ask GitHub for (each type has its own queue)"
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+        default: macos-26
 
 jobs:
   mac-apple-chip:
@@ -14,3 +23,4 @@ jobs:
       upload-artifact: true
       upload-tag: "nightly"
       mac-arm-only: true
+      mac-image: ${{ inputs.mac-image }}

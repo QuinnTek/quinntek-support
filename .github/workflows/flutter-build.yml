@@ -12,6 +12,10 @@ on:
       mac-arm-only:
         type: boolean
         default: false
+      # QuinnTek: with mac-arm-only, which Apple-chip Mac to ask GitHub for (macos-26 or macos-15)
+      mac-image:
+        type: string
+        default: "macos-26"
       publish-update-metadata:
         type: boolean
         default: false
@@ -1040,7 +1044,7 @@ jobs:
       fail-fast: false
       matrix:
         # QuinnTek: mac-arm-only builds just the Apple-chip Mac app
-        job: ${{ fromJSON(inputs.mac-arm-only && '[{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || '[{"target":"x86_64-apple-darwin","os":"macos-26-intel","extra-build-args":"","extra-cargo-features":"","arch":"x86_64","vcpkg-triplet":"x64-osx"},{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]') }}
+        job: ${{ fromJSON(inputs.mac-arm-only && inputs.mac-image == 'macos-15' && '[{"target":"aarch64-apple-darwin","os":"macos-15","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || inputs.mac-arm-only && '[{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || '[{"target":"x86_64-apple-darwin","os":"macos-26-intel","extra-build-args":"","extra-cargo-features":"","arch":"x86_64","vcpkg-triplet":"x64-osx"},{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]') }}
     steps:
       - name: Export GitHub Actions cache environment variables
         if: ${{ !inputs.upload-artifact }}
@@ -1055,6 +1059,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      - name: Use Xcode 26 on macos-15 too
+        # QuinnTek: macos-15 starts on Xcode 16.4, but this app is built with Xcode 26 on macos-26
+        if: ${{ matrix.job.os == 'macos-15' }}
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26.*.app | tail -1)"
+          xcodebuild -version
 
       - name: Import the codesign cert
         if: env.MACOS_P12_BASE64 != null
