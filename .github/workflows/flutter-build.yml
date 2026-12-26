@@ -1287,10 +1287,10 @@ jobs:
           # Opt-in, and its macOS tests run nowhere else.
           cargo test --locked --release -p clipboard --features unix-file-copy-paste
 
-      - name: Seal and check the Apple-chip app
+      - name: Seal and check the app
         # QuinnTek: we have no Apple certificate; the script says why the app still needs a seal
-        if: ${{ matrix.job.arch == 'aarch64' && env.MACOS_P12_BASE64 == null && env.UPLOAD_ARTIFACT == 'true' }}
-        run: bash ./.github/scripts/quinntek-mac-finish.sh flutter/build/macos/Build/Products/Release/QuinnTek.app flutter/macos/Runner/Release.entitlements
+        if: ${{ env.MACOS_P12_BASE64 == null && env.UPLOAD_ARTIFACT == 'true' }}
+        run: bash ./.github/scripts/quinntek-mac-finish.sh flutter/build/macos/Build/Products/Release/QuinnTek.app flutter/macos/Runner/Release.entitlements ${{ matrix.job.arch == 'aarch64' && 'arm64' || matrix.job.arch }}
 
       - name: create unsigned dmg
         if: env.UPLOAD_ARTIFACT == 'true'
