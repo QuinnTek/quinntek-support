@@ -12,10 +12,11 @@ on:
       mac-arm-only:
         type: boolean
         default: false
-      # QuinnTek: with mac-arm-only, which Apple-chip Mac to ask GitHub for (macos-26 or macos-15)
+      # QuinnTek: with mac-arm-only, which Mac to ask GitHub for: macos-26-intel (an Intel Mac making the
+      # Apple-chip app), or macos-26 or macos-15 (Apple chip, but GitHub had none free in December 2026)
       mac-image:
         type: string
-        default: "macos-26"
+        default: "macos-26-intel"
       publish-update-metadata:
         type: boolean
         default: false
@@ -1043,8 +1044,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # QuinnTek: mac-arm-only builds just the Apple-chip Mac app
-        job: ${{ fromJSON(inputs.mac-arm-only && inputs.mac-image == 'macos-15' && '[{"target":"aarch64-apple-darwin","os":"macos-15","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || inputs.mac-arm-only && '[{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || '[{"target":"x86_64-apple-darwin","os":"macos-26-intel","extra-build-args":"","extra-cargo-features":"","arch":"x86_64","vcpkg-triplet":"x64-osx"},{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]') }}
+        # QuinnTek: mac-arm-only builds just the Apple-chip Mac app. An Intel Mac makes both Mac apps in a whole build.
+        job: ${{ fromJSON(inputs.mac-arm-only && inputs.mac-image == 'macos-26-intel' && '[{"target":"aarch64-apple-darwin","os":"macos-26-intel","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || inputs.mac-arm-only && inputs.mac-image == 'macos-15' && '[{"target":"aarch64-apple-darwin","os":"macos-15","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || inputs.mac-arm-only && '[{"target":"aarch64-apple-darwin","os":"macos-26","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]' || '[{"target":"x86_64-apple-darwin","os":"macos-26-intel","extra-build-args":"","extra-cargo-features":"","arch":"x86_64","vcpkg-triplet":"x64-osx"},{"target":"aarch64-apple-darwin","os":"macos-26-intel","extra-build-args":"--screencapturekit","extra-cargo-features":",screencapturekit","arch":"aarch64","vcpkg-triplet":"arm64-osx"}]') }}
     steps:
       - name: Export GitHub Actions cache environment variables
         if: ${{ !inputs.upload-artifact }}
@@ -1059,6 +1060,25 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      - name: Make the Apple-chip app on an Intel Mac
+        # QuinnTek: GitHub is short of Apple-chip Macs. cargo reads CARGO_BUILD_TARGET, and build.py puts what cargo
+        # makes where the Mac app expects it. vcpkg.json lists ffmpeg as a "host" library on a Mac, which here would
+        # make it for the Intel chip, so ask for one copy of each library, for the chip we build for.
+        if: ${{ matrix.job.arch == 'aarch64' && contains(matrix.job.os, 'intel') }}
+        run: |
+          echo "CARGO_BUILD_TARGET=${{ matrix.job.target }}" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import json
+          with open("vcpkg.json") as f:
+              m = json.load(f)
+          libs = {d["name"]: d for d in m["dependencies"] if not d.get("host")}
+          libs["ffmpeg"] = dict(next(d for d in m["dependencies"] if d["name"] == "ffmpeg" and d.get("host")), host=False)
+          m["dependencies"] = list(libs.values())
+          with open("vcpkg.json", "w") as f:
+              json.dump(m, f, indent=2)
+          print(json.dumps(m["dependencies"]))
+          PY
 
       - name: Use Xcode 26 on macos-15 too
         # QuinnTek: macos-15 starts on Xcode 16.4, but this app is built with Xcode 26 on macos-26
@@ -1207,6 +1227,7 @@ jobs:
         run: |
           if ! $VCPKG_ROOT/vcpkg \
             install \
+            --triplet ${{ matrix.job.vcpkg-triplet }} \
             --x-install-root="$VCPKG_ROOT/installed"; then
             find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
               echo "$_1:"
@@ -1256,7 +1277,8 @@ jobs:
           cargo test --locked --release --lib update_metadata::tests --features "flutter,hwcodec,unix-file-copy-paste${{ matrix.job.extra-cargo-features }}"
 
       - name: Run the Rust tests
-        if: ${{ !inputs.upload-artifact && matrix.job.arch == 'aarch64' }}
+        # QuinnTek: an Intel Mac can make the Apple-chip app but not run it
+        if: ${{ !inputs.upload-artifact && matrix.job.arch == 'aarch64' && !contains(matrix.job.os, 'intel') }}
         run: |
           # The build's own features, so the tests see the code that ships. MACOSX_DEPLOYMENT_TARGET
           # comes from the build step's export.
@@ -1264,6 +1286,11 @@ jobs:
           cargo test --locked --release --lib --features "$FEATURES"
           # Opt-in, and its macOS tests run nowhere else.
           cargo test --locked --release -p clipboard --features unix-file-copy-paste
+
+      - name: Seal and check the Apple-chip app
+        # QuinnTek: we have no Apple certificate; the script says why the app still needs a seal
+        if: ${{ matrix.job.arch == 'aarch64' && env.MACOS_P12_BASE64 == null && env.UPLOAD_ARTIFACT == 'true' }}
+        run: bash ./.github/scripts/quinntek-mac-finish.sh flutter/build/macos/Build/Products/Release/QuinnTek.app flutter/macos/Runner/Release.entitlements
 
       - name: create unsigned dmg
         if: env.UPLOAD_ARTIFACT == 'true'

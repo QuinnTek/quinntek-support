@@ -831,10 +831,16 @@ def build_deb_from_folder(version, binary_folder):
 
 
 def build_flutter_dmg(version, features):
+    # QuinnTek: an Intel Mac can make the Apple-chip app. CARGO_BUILD_TARGET then names the chip to build for, and
+    # cargo puts what it makes in that target's own folder.
+    cargo_target = os.environ.get('CARGO_BUILD_TARGET', '')
     if not skip_cargo:
         # set minimum osx build target, now is 10.14, which is the same as the flutter xcode project
         system2(
             f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --locked --features {features} --release')
+    if cargo_target:
+        made = f'target/{cargo_target}/release'
+        system2(f'mkdir -p target/release && cp {made}/liblibrustdesk.dylib {made}/service target/release/')
     # copy dylib
     system2(
         "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")
@@ -842,9 +848,11 @@ def build_flutter_dmg(version, features):
     # cargo builds a single-arch dylib for the host; restrict Xcode to the same arch
     # so the universal-by-default ARCHS_STANDARD doesn't try to link a missing slice.
     # FLUTTER_XCODE_* env vars are forwarded to xcodebuild as build settings.
-    mac_arch = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x86_64'
+    mac_chip = (cargo_target.split('-')[0] or platform.machine()).lower()
+    mac_arch = 'arm64' if mac_chip in ('arm64', 'aarch64') else 'x86_64'
+    only_this_mac = 'NO' if cargo_target else 'YES'
     system2(
-        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES flutter build macos --release')
+        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH={only_this_mac} flutter build macos --release')
     system2('cp -rf ../target/release/service ./build/macos/Build/Products/Release/QuinnTek.app/Contents/MacOS/')
     '''
     system2(
